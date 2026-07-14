@@ -61,11 +61,31 @@ scheme -- there isn't one yet.
 1. Register a self-hosted runner on a Mac with real headroom (250GB+
    free disk, Xcode installed): repo Settings > Actions > Runners >
    New self-hosted runner, add the label `contextus-builder`.
-2. Confirm Actions are enabled on `vilomaDev/brave-core` (org policy
-   may have them off by default for forks) and that the default
-   `GITHUB_TOKEN` has `contents: write` (needed for `gh release
-   create` -- already requested via the `permissions:` block in the
-   reusable workflow, but repo/org settings can still restrict it).
+2. **Add a `CONTEXTUS_RELEASE_TOKEN` repo secret.** Confirmed live:
+   the `vilomaDev` org has default `GITHUB_TOKEN` write permissions
+   disabled org-wide, and rejects a per-repo override --
+   `gh api -X PUT repos/vilomaDev/brave-core/actions/permissions/workflow
+   -f default_workflow_permissions=write` returns `409 Write
+   permissions for workflows are disabled by the organization`. A
+   workflow that requests `permissions: contents: write` anyway
+   doesn't get capped, it gets refused outright at startup
+   (`conclusion: startup_failure`, zero jobs -- this is exactly what
+   happened on the first real run of `contextus-beta.yml`, see PR #1).
+   So the release-publish step uses a separate token instead of the
+   default one. Two ways to unblock, your call:
+   - **(recommended, smaller blast radius)** Create a fine-grained
+     PAT scoped to just `vilomaDev/brave-core` with `Contents:
+     write`, add it as an Actions secret named
+     `CONTEXTUS_RELEASE_TOKEN` on the repo. Doesn't touch org policy.
+   - Or change the org-wide policy at
+     `https://github.com/organizations/vilomaDev/settings/actions` ->
+     Workflow permissions -> Read and write. Affects every repo in
+     the org, not just this one -- an org-admin call, not something
+     to flip from a repo context.
+   Without either, the build/artifact-upload steps still run fine
+   (artifact upload doesn't need `contents` scope), only the "Publish
+   GitHub release" step fails, with an explicit error pointing back
+   here rather than a silent 403.
 3. Open/update a PR against `master` -- that's the beta trigger.
    Merge it -- that's the release trigger.
 4. First run of either pipeline will likely need iteration: we edited

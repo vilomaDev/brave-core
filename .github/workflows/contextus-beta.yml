@@ -36,6 +36,7 @@ jobs:
   build:
     needs: prep
     uses: ./.github/workflows/contextus-build-reusable.yml
+    secrets: inherit
     with:
       channel: beta
       prerelease: true

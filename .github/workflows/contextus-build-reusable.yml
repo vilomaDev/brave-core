@@ -34,8 +34,15 @@ jobs:
     # 14GB/6h limits. Both pipelines require this self-hosted runner.
     runs-on: [self-hosted, macOS, contextus-builder]
     timeout-minutes: 1440
-    permissions:
-      contents: write
+    # No `permissions: contents: write` here: the vilomaDev org has
+    # write permissions for the default GITHUB_TOKEN disabled org-wide
+    # (confirmed via `gh api repos/.../actions/permissions/workflow`
+    # -> default_workflow_permissions: read, and the org rejects a
+    # per-repo override). Requesting write anyway makes GitHub refuse
+    # to even start the run (startup_failure, zero jobs) rather than
+    # just capping the token -- so we don't ask for it, and the
+    # release step below uses a separate PAT instead. See
+    # .contextus/CI.md for how to provision that secret.
 
     steps:
       - uses: actions/checkout@v4
@@ -69,9 +76,16 @@ jobs:
 
       - name: Publish GitHub release
         run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::CONTEXTUS_RELEASE_TOKEN secret is not set -- see .contextus/CI.md. Skipping release publish (artifact upload above still succeeded)."
+            exit 1
+          fi
           gh release create "${{ inputs.tag }}" out/Release/*.dmg \
             --title "${{ inputs.release_name }}" \
             --notes "Unsigned Contextus build, channel=${{ inputs.channel }}. See .contextus/CI.md for why this isn't signed/notarized." \
             $( [ "${{ inputs.prerelease }}" = "true" ] && echo --prerelease )
         env:
-          GH_TOKEN: ${{ github.token }}
+          # Default GITHUB_TOKEN can't do this -- org policy caps it to
+          # read (see note on `runs-on` above). Needs a PAT with
+          # Contents: write on this repo, stored as this secret.
+          GH_TOKEN: ${{ secrets.CONTEXTUS_RELEASE_TOKEN }}
