@@ -1,0 +1,42 @@
+name: Contextus release (post-merge)
+
+# Full release build, triggered by a merge landing on master. Pairs
+# with contextus-beta.yml, which does the same build on channel=beta
+# for every PR before it merges.
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch: {}
+
+concurrency:
+  group: contextus-release
+  cancel-in-progress: false
+
+jobs:
+  prep:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.vars.outputs.tag }}
+      release_name: ${{ steps.vars.outputs.release_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: package.json
+          sparse-checkout-cone-mode: false
+      - id: vars
+        run: |
+          ver=$(node -p "require('./package.json').version")
+          sha=$(git rev-parse --short HEAD)
+          echo "tag=contextus-v${ver}-${sha}" >> "$GITHUB_OUTPUT"
+          echo "release_name=Contextus ${ver} (${sha})" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: prep
+    uses: ./.github/workflows/contextus-build-reusable.yml
+    secrets: inherit
+    with:
+      channel: release
+      prerelease: false
+      tag: ${{ needs.prep.outputs.tag }}
+      release_name: ${{ needs.prep.outputs.release_name }}

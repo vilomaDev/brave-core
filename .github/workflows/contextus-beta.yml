@@ -1,0 +1,44 @@
+name: Contextus beta (pre-merge)
+
+# Ships a beta build off every PR targeting master, before merge --
+# lets you sanity-check a change as an installable build without
+# touching the release channel.
+
+on:
+  pull_request:
+    branches: [master]
+    types: [opened, synchronize, reopened]
+  workflow_dispatch: {}
+
+concurrency:
+  group: contextus-beta-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  prep:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.vars.outputs.tag }}
+      release_name: ${{ steps.vars.outputs.release_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: package.json
+          sparse-checkout-cone-mode: false
+      - id: vars
+        run: |
+          ver=$(node -p "require('./package.json').version")
+          sha=$(git rev-parse --short HEAD)
+          pr="${{ github.event.pull_request.number || 'manual' }}"
+          echo "tag=contextus-beta-pr${pr}-${sha}" >> "$GITHUB_OUTPUT"
+          echo "release_name=Contextus Beta ${ver} (PR #${pr}, ${sha})" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: prep
+    uses: ./.github/workflows/contextus-build-reusable.yml
+    secrets: inherit
+    with:
+      channel: beta
+      prerelease: true
+      tag: ${{ needs.prep.outputs.tag }}
+      release_name: ${{ needs.prep.outputs.release_name }}

@@ -1,0 +1,91 @@
+name: Contextus build (reusable)
+
+# Shared build steps for both the beta (pre-merge) and release
+# (post-merge) pipelines. Not meant to be triggered directly -- see
+# contextus-beta.yml and contextus-release.yml, which call this with
+# different `channel`/`prerelease`/`tag` inputs.
+#
+# Channel selection uses brave-core's own --channel flag (build/build
+# and create_dist share the same underlying `build` command --
+# create_dist is just `build --target=create_dist`, see package.json),
+# which picks up the BRANDING.beta / BRANDING (release) files we
+# already rebranded to Contextus. Nothing new invented here.
+
+on:
+  workflow_call:
+    inputs:
+      channel:
+        required: true
+        type: string        # beta | release
+      prerelease:
+        required: true
+        type: boolean
+      tag:
+        required: true
+        type: string
+      release_name:
+        required: true
+        type: string
+
+jobs:
+  build:
+    # See .contextus/CI.md: a Chromium checkout + build needs ~100GB
+    # scratch and 4-12h, which doesn't fit GitHub-hosted runners'
+    # 14GB/6h limits. Both pipelines require this self-hosted runner.
+    runs-on: [self-hosted, macOS, contextus-builder]
+    timeout-minutes: 1440
+    # No `permissions: contents: write` here: the vilomaDev org has
+    # write permissions for the default GITHUB_TOKEN disabled org-wide
+    # (confirmed via `gh api repos/.../actions/permissions/workflow`
+    # -> default_workflow_permissions: read, and the org rejects a
+    # per-repo override). Requesting write anyway makes GitHub refuse
+    # to even start the run (startup_failure, zero jobs) rather than
+    # just capping the token -- so we don't ask for it, and the
+    # release step below uses a separate PAT instead. See
+    # .contextus/CI.md for how to provision that secret.
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Sync Chromium + deps (gclient)
+        run: npm run init
+
+      - name: Build (channel=${{ inputs.channel }})
+        run: npm run build -- Release --channel ${{ inputs.channel }} --skip_signing
+
+      - name: Create distributable package (unsigned)
+        run: npm run create_dist -- Release --channel ${{ inputs.channel }} --skip_signing
+        # --skip_signing is explicit, not just an omission: no codesign
+        # or notarization step here. Real signing needs Brave's private
+        # Apple Developer ID + notarization credentials, which this
+        # fork does not have. Output is an unsigned .app/.dmg --
+        # Gatekeeper will block it until the user right-clicks Open.
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: contextus-${{ inputs.channel }}-macos-unsigned
+          path: out/Release/*.dmg
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: Publish GitHub release
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::CONTEXTUS_RELEASE_TOKEN secret is not set -- see .contextus/CI.md. Skipping release publish (artifact upload above still succeeded)."
+            exit 1
+          fi
+          gh release create "${{ inputs.tag }}" out/Release/*.dmg \
+            --title "${{ inputs.release_name }}" \
+            --notes "Unsigned Contextus build, channel=${{ inputs.channel }}. See .contextus/CI.md for why this isn't signed/notarized." \
+            $( [ "${{ inputs.prerelease }}" = "true" ] && echo --prerelease )
+        env:
+          # Default GITHUB_TOKEN can't do this -- org policy caps it to
+          # read (see note on `runs-on` above). Needs a PAT with
+          # Contents: write on this repo, stored as this secret.
+          GH_TOKEN: ${{ secrets.CONTEXTUS_RELEASE_TOKEN }}
