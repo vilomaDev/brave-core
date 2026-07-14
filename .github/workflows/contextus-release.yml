@@ -1,10 +1,8 @@
-name: Contextus release (unsigned)
+name: Contextus release (post-merge)
 
-# Reuses brave-core's existing npm-script build entrypoints
-# (init / build / create_dist -- see package.json) rather than
-# inventing a new build system. What's new here is just the trigger
-# and packaging step; see .contextus/CI.md for the full picture,
-# including why this can't run on standard GitHub-hosted runners.
+# Full release build, triggered by a merge landing on master. Pairs
+# with contextus-beta.yml, which does the same build on channel=beta
+# for every PR before it merges.
 
 on:
   push:
@@ -16,42 +14,28 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build-macos:
-    # Chromium sync is ~30GB, build output is another ~60-100GB+, and a
-    # clean compile commonly runs 4-12h. GitHub-hosted runners give you
-    # 14GB of disk and a 6h job ceiling -- neither is enough. This job
-    # only runs on a self-hosted runner tagged with the labels below.
-    # Register one from repo Settings > Actions > Runners > New
-    # self-hosted runner (needs >= 300GB free disk, macOS + Xcode).
-    runs-on: [self-hosted, macOS, contextus-builder]
-    timeout-minutes: 1440
-
+  prep:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.vars.outputs.tag }}
+      release_name: ${{ steps.vars.outputs.release_name }}
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 1
+          sparse-checkout: package.json
+          sparse-checkout-cone-mode: false
+      - id: vars
+        run: |
+          ver=$(node -p "require('./package.json').version")
+          sha=$(git rev-parse --short HEAD)
+          echo "tag=contextus-v${ver}-${sha}" >> "$GITHUB_OUTPUT"
+          echo "release_name=Contextus ${ver} (${sha})" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-
-      - name: Sync Chromium + deps (gclient)
-        run: npm run init
-
-      - name: Build Release
-        run: npm run build -- -C Release
-
-      - name: Create distributable package (unsigned)
-        run: npm run create_dist -- -C Release
-        # No codesign/notarization step. That needs Brave's private Apple
-        # Developer ID + notarization credentials, which this fork does
-        # not have. Output is an unsigned .app/.dmg: Gatekeeper will
-        # block it until the user right-click > Open, or you add your
-        # own signing identity as a step here (see .contextus/CI.md).
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: contextus-macos-unsigned
-          path: out/Release/*.dmg
-          retention-days: 14
-          if-no-files-found: error
+  build:
+    needs: prep
+    uses: ./.github/workflows/contextus-build-reusable.yml
+    with:
+      channel: release
+      prerelease: false
+      tag: ${{ needs.prep.outputs.tag }}
+      release_name: ${{ needs.prep.outputs.release_name }}
